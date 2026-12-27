@@ -1,0 +1,19 @@
+name: attention-coordinator
+version: "0.2.0"
+author: kas-cor
+description: Review collected events in a Hermes Routine, route important notices, and require a verified Telegram reply before a sandbox action. Disabled by default.
+homepage: https://github.com/kas-cor/attention-coordinator
+tags: [automation, notifications, telegram, human-in-the-loop]
+provides_tools: [attention_run]
+provides_hooks: [pre_gateway_dispatch, post_gateway_admission]
+python_dependencies:
+  - "pydantic>=2.8,<3"
+  - "pydantic-settings>=2.3,<3"
+  - "jsonschema>=4.22,<5"
+config_schema:
+  native:
+    type: object
+    description: Profile, scheduled job and collected run binding. Keep gate on hold outside an isolated test environment.
+    default:
+      gate: hold
+      mobile_push: false

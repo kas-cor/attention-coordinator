@@ -37,7 +37,7 @@ Use a recent Hermes CLI with plugin commands, Automation Blueprints, profile-sco
 
 ```bash
 hermes profile create attention-coordinator --no-credentials --no-skills --no-alias
-hermes -p attention-coordinator plugins install kas-cor/attention-coordinator --enable --yes-deps
+hermes -p attention-coordinator plugins install kas-cor/attention-coordinator/plugins/attention-coordinator --enable --yes-deps
 hermes -p attention-coordinator ac-native setup
 hermes -p attention-coordinator ac-native poll
 hermes -p attention-coordinator cron list --all
@@ -71,5 +71,7 @@ hermes -p attention-coordinator ac-native poll
 The installation tracks GitHub, not a directory symlink. Review changes before updating. Setup does not overwrite an existing Routine prompt. A missing command usually means the wrong profile, disabled plugin or unavailable dependencies; check `hermes -p attention-coordinator plugins list`.
 
 ## Development
+
+Install the **subdirectory**, not the repository root: the root includes adversarial test data. Edit `src/` and `plugin.yaml`, run `python scripts/package_plugin.py` on a workstation and commit the generated plugin with its sources. Use `--check` to verify parity.
 
 Run `python -m pytest -q tests/test_setup.py tests/test_native_runtime.py` in a disposable environment. The full suite also needs `TEST_UNIFIED_NOTIFY_CLI` pointing to an isolated legacy CLI copy. [Native smoke test](integration/hermes_agent/native_smoke.py) uses the real Hermes registry with synthetic transport and cron context. [Earlier model evaluation](integration/hermes_agent/STAGE5.md) used a different, isolated queue. Neither proves live delivery. Report reproducible bugs in [Issues](https://github.com/kas-cor/attention-coordinator/issues) without private messages, credentials or databases.

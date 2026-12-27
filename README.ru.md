@@ -26,7 +26,7 @@
 
 ```bash
 hermes profile create attention-coordinator --no-credentials --no-skills --no-alias
-hermes -p attention-coordinator plugins install kas-cor/attention-coordinator --enable --yes-deps
+hermes -p attention-coordinator plugins install kas-cor/attention-coordinator/plugins/attention-coordinator --enable --yes-deps
 hermes -p attention-coordinator ac-native setup
 hermes -p attention-coordinator ac-native poll
 hermes -p attention-coordinator cron list --all
@@ -60,5 +60,7 @@ hermes -p attention-coordinator ac-native poll
 Источник — GitHub, а не симлинк на рабочий каталог. Перед обновлением изучите изменения. `setup` не перезаписывает текст существующей Routine. Если команда не найдена, проверьте профиль, зависимости и `hermes -p attention-coordinator plugins list`.
 
 ## Разработка
+
+Устанавливайте **подкаталог плагина**, не корень с тестовыми примерами атак. После изменения `src/` или `plugin.yaml` на рабочей станции выполните `python scripts/package_plugin.py` и сохраните пакет вместе с исходниками. Флаг `--check` проверяет совпадение.
 
 В изоляции выполните `python -m pytest -q tests/test_setup.py tests/test_native_runtime.py`. Для полного набора нужен `TEST_UNIFIED_NOTIFY_CLI` с путём к изолированной копии старого CLI. [Проверка SDK](integration/hermes_agent/native_smoke.py) использует реальный реестр Hermes и синтетические транспорт и контекст cron. [Ранний эксперимент с моделью](integration/hermes_agent/STAGE5.md) использовал другую очередь. Это не проверка реальной доставки. В [Issues](https://github.com/kas-cor/attention-coordinator/issues) не прикладывайте личные сообщения, ключи или базы.

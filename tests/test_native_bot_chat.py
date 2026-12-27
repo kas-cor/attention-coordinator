@@ -76,8 +76,10 @@ def test_informational_without_trusted_auth(stock, tmp_path):
 
 
 @pytest.mark.parametrize('state', ['queued', 'claimed'])
-def test_queue_only_settles_on_receipt(stock, state):
+def test_queue_only_settles_on_receipt(stock, state, tmp_path):
     ch = BotChatChannel('work')
+    assert hasattr(ch, 'bind_storage')
+    ch.bind_storage(tmp_path / 'native.db')
     deliver = stock.deliver_to_live_owner.side_effect
     receipt = {}
 
@@ -89,8 +91,15 @@ def test_queue_only_settles_on_receipt(stock, state):
     assert send(ch)['status'] == 'queued'
     stock.read_delivery_result.return_value = receipt
     assert ch.status('req')['status'] == 'queued'
+    ch = BotChatChannel('work')
+    ch.bind_storage(tmp_path / 'native.db')
+    assert ch.status('req')['status'] == 'queued'
     receipt['status'] = 'settled'
     assert ch.status('req')['status'] == 'delivered'
+    receipt['session_id'] = 'wrong'
+    wrong = BotChatChannel('work')
+    wrong.bind_storage(tmp_path / 'native.db')
+    assert wrong.status('req')['status'] == 'unknown'
     stock.deliver_to_live_owner.assert_called_once()
 
 

@@ -7,7 +7,9 @@
 A **Hermes Agent plugin** that helps decide when to interrupt you. It reads a previously collected batch of events, separates useful updates from noise and asks before taking a limited action. No Hermes Core patch is required.
 
 > [!IMPORTANT]
-> **Sandbox preview.** Installation does not connect Gmail, read your sessions or start a schedule. The native Routine handles **one preselected collected run**, not a continuous inbox. Its only executor writes a test note to local SQLite. Do not use production data for a trial.
+> **Sandbox preview.** Installation does not connect Gmail, read sessions or start the schedule. The only executor writes a test note to local SQLite. Use synthetic data for trials.
+
+The default `pinned` mode reviews one collected run. For automatic review, set `native.mode` to `automatic`, leave `run_id` empty and list the source profiles in `session_profiles` (never the coordinator itself). With the gate enabled, the first scheduled tick sets a baseline without reading history. Later ticks read `cron`, `bot_room` and `webhook` messages from those profiles in read-only mode. Their content goes to the configured model. An unfinished collection blocks new reads. Bot Chat receipts are not approvals.
 
 ## How it works
 

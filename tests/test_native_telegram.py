@@ -34,6 +34,28 @@ def channel(**kwargs):
     return TelegramChannel(profile='lab', owner_user_id='77', chat_id='-7', **kwargs)
 
 
+def test_restart_recovers_only_sent_parent(tmp_path):
+    db = tmp_path / 'native.db'
+    transport = Transport()
+    sender = channel()
+    assert hasattr(sender, 'bind_storage')
+    sender.bind_storage(db)
+    sender._transport = lambda: (None, None, transport, '53')
+    assert asyncio.run(sender.send('hello', 'req'))['status'] == 'delivered'
+    again = channel()
+    again.bind_storage(db)
+    assert again.status('req')['message_id'] == '41'
+    assert again._sent_by_message_id['41'] == 'req'
+    assert again._sent['req'].bot_id == '53'
+    assert not again._anchors
+    again._transport = sender._transport
+    assert asyncio.run(again.send('changed', 'req'))['status'] == 'unknown'
+    assert len(transport.calls) == 1
+    foreign = TelegramChannel(profile='lab', owner_user_id='78', chat_id='-7')
+    foreign.bind_storage(db)
+    assert foreign.status('req') is None
+
+
 def test_profile_and_loop(monkeypatch, tmp_path):
     async def run():
         loop = asyncio.get_running_loop()

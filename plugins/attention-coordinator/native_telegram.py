@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 import re
 import threading
@@ -55,6 +57,20 @@ class TelegramChannel:
         self._sent = {}
         self._sent_by_message_id = {}
         self._lock = threading.Lock()
+        self._db_path = None
+
+    def bind_storage(self, db_path):
+        # Only sent parents survive restart. Never restore pre-admission observations.
+        self._db_path = db_path
+        with closing(sqlite3.connect(db_path)) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS telegram_parents ('
+                       'profile TEXT, owner TEXT, chat TEXT, request TEXT, message TEXT, bot TEXT, '
+                       'PRIMARY KEY(profile,owner,chat,request), UNIQUE(profile,owner,chat,message))')
+            for request, message, bot in db.execute(
+                    'SELECT request,message,bot FROM telegram_parents WHERE profile=? AND owner=? AND chat=?',
+                    (self.profile, self.owner_user_id, self.chat_id)):
+                self._sent[request] = _SentRecord(message, self.chat_id, bot)
+                self._sent_by_message_id[message] = request
 
     @property
     def profile(self):
@@ -108,6 +124,9 @@ class TelegramChannel:
         return dict(status=status, message_id=message_id, chat_id=self.chat_id)
 
     async def send(self, text: str, request_id: str) -> dict:
+        with self._lock:
+            if request_id in self._sent:
+                return self._receipt('unknown')
         target = self._transport()
         if target is None:
             return self._receipt('unavailable')
@@ -134,6 +153,10 @@ class TelegramChannel:
         with self._lock:
             if message_id in self._sent_by_message_id or request_id in self._sent:
                 return self._receipt('unknown')
+            if self._db_path is not None:
+                with closing(sqlite3.connect(self._db_path)) as db, db:
+                    db.execute('INSERT INTO telegram_parents VALUES (?,?,?,?,?,?)',
+                               (self.profile, self.owner_user_id, self.chat_id, request_id, message_id, bot_id))
             self._sent[request_id] = _SentRecord(message_id, self.chat_id, bot_id)
             self._sent_by_message_id[message_id] = request_id
         return self._receipt('delivered', message_id)

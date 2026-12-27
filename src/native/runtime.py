@@ -1,4 +1,6 @@
-"""Opt-in, single collected run. No collector access, no live executors."""
+"""Scheduled pinned or opt-in automatic review. Sandbox execution only."""
+from copy import deepcopy
+from threading import RLock
 import json
 from pathlib import Path
 import re
@@ -11,7 +13,7 @@ from src.native_bot_chat import BotChatChannel
 
 SCHEMA = {
     'name': 'attention_run',
-    'description': 'Inspect or resume the pinned run; submit decisions only after ready.',
+    'description': 'Inspect or resume this scheduled run; submit decisions only after ready.',
     'parameters': {'type': 'object', 'additionalProperties': False, 'required': ['op'],
                    'properties': {'op': {'type': 'string', 'enum': ['inspect', 'submit']},
                                   'decisions': {'type': 'array', 'maxItems': 20,
@@ -20,7 +22,7 @@ SCHEMA = {
 
 
 def register_profile(ctx):
-    cfg = ctx.get_config('native', {})
+    cfg = deepcopy(ctx.get_config('native', {}))
     if not isinstance(cfg, dict) or cfg.get('gate') != 'enabled':
         return register(ctx)
     from hermes_constants import get_hermes_home
@@ -30,9 +32,17 @@ def register_profile(ctx):
     owner = cfg.get('telegram_owner')
     push = cfg.get('mobile_push', False)
     job, run = cfg.get('job_id'), cfg.get('run_id')
+    mode = cfg.get('mode', 'pinned')
+    automatic = mode == 'automatic'
+    sources = cfg.get('session_profiles')
+    if mode not in ('pinned', 'automatic') or automatic and (
+            run not in ('', None) or not isinstance(sources, list) or not sources
+            or any(not isinstance(s, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]*', s)
+                   or s == profile for s in sources)):
+        return register(ctx)
     if (not profile or profile != cfg.get('profile') or type(push) is not bool
             or not all(isinstance(v, str) and re.fullmatch(r'[a-zA-Z0-9_.:-]{1,128}', v)
-                       for v in (job, run))
+                       for v in ((job,) if automatic else (job, run)))
             or owner is not None and (not isinstance(owner, str) or not re.fullmatch(r'[1-9][0-9]{0,18}', owner))):
         return register(ctx)
     root = home / 'attention-sandbox'
@@ -42,20 +52,48 @@ def register_profile(ctx):
     if (root / 'native.db').is_symlink():
         return register(ctx)
     telegram = TelegramChannel(profile=profile, owner_user_id=owner, chat_id=owner) if owner else None
-    factory = make_factory(telegram, BotChatChannel(profile, mobile_push=push), bool(owner))
+    bot = BotChatChannel(profile, mobile_push=push)
+    bot.bind_storage(root / 'native.db')
+    if telegram:
+        telegram.bind_storage(root / 'native.db')
+    factory = make_factory(telegram, bot, bool(owner))
     adapter, _ = build_adapter(factory, root / 'native.db', profile=profile,
                                queue=f'{root}:owner:{owner}:job:{job}', gate='enabled')
     adapter.binding_session = 'routine:' + job
     register(ctx, adapter=adapter)
+    lock = RLock()
+    inspected = None
 
     def handle(args, **kwargs):
+        nonlocal inspected
         fire = ctx.current_cron_execution()
         if (not fire or fire.profile != profile or fire.job_id != job or fire.source != 'builtin'
                 or not fire.scheduled_instant or ctx.cron_delivery_platforms() != ()
                 or Path(get_hermes_home()).resolve() != home or ctx.get_config('native', {}) != cfg
                 or adapter.gate() != 'enabled' or factory.blocked):
             return json.dumps({'status': 'HOLD'})
-        return json.dumps(process(root, run, profile, adapter, args), ensure_ascii=False)
+        if not automatic:
+            return json.dumps(process(root, run, profile, adapter, args), ensure_ascii=False)
+        with lock:
+            key = (getattr(fire, 'execution_id', None), fire.scheduled_instant)
+            if args == {'op': 'inspect'}:
+                inspected = None
+                from src.automatic import prepare_run
+                selected = prepare_run(root, profile, cfg, fire)
+                if not selected:
+                    return json.dumps({'status': 'HOLD'})
+                result = process(root, selected, profile, adapter, args)
+                if result['status'] == 'ready':
+                    inspected = (key, selected)
+            elif (inspected and inspected[0] == key and isinstance(args, dict)
+                  and args.get('op') == 'submit' and isinstance(args.get('decisions'), list)
+                  and set(args) == {'op', 'decisions'}):
+                selected = inspected[1]
+                inspected = None
+                result = process(root, selected, profile, adapter, args)
+            else:
+                return json.dumps({'status': 'HOLD'})
+            return json.dumps(result, ensure_ascii=False)
 
     ctx.register_tool(name='attention_run', toolset='attention_coordinator', schema=SCHEMA,
                       handler=handle, default_platforms=('cron',))

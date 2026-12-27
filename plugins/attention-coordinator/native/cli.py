@@ -111,7 +111,7 @@ def register_cli(ctx: Any, adapter: Any = None) -> None:
     ctx.register_automation_blueprint(
         key='attention-coordinator',
         title='Attention Coordinator',
-        description='Обработка одного закреплённого запуска без повторного сбора.',
+        description='Анализ выбранного запуска или новых событий разрешённых профилей Hermes.',
         schedule_template=SCHEDULE,
         prompt_template=PROMPT,
         deliver_default='local',

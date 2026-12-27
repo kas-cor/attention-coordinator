@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+from contextlib import closing
+from pathlib import Path
 import hashlib
 import logging
 from threading import Lock
@@ -22,6 +25,22 @@ class BotChatChannel:
         self._mobile_push = mobile_push
         self._lock = Lock()
         self._sent = {}
+        self._db_path = None
+        self._admissions = {}
+
+    def bind_storage(self, db_path):
+        self._db_path = db_path
+        with closing(sqlite3.connect(db_path)) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS bot_pending ('
+                       'profile TEXT, request TEXT, home TEXT, body TEXT, session TEXT, admission TEXT, '
+                       'PRIMARY KEY(profile,request))')
+            for request, home, body, session, admission in db.execute(
+                    'SELECT request,home,body,session,admission FROM bot_pending WHERE profile=?',
+                    (self.profile,)):
+                key = hashlib.sha256(f'{self.profile}|{request}'.encode()).hexdigest()
+                self._admissions[request] = admission
+                self._sent[request] = Path(home), key, body, dict(
+                    status='queued', message_id='bot:' + key, chat_id=session)
 
     def is_authorized(self):
         return False
@@ -86,6 +105,13 @@ class BotChatChannel:
                 except Exception:
                     receipt = None
             result = self._project(receipt, home, key, text)
+            if result['status'] == 'queued':
+                self._admissions[request_id] = receipt['admission_id']
+                if self._db_path is not None:
+                    with closing(sqlite3.connect(self._db_path)) as db, db:
+                        db.execute('INSERT INTO bot_pending VALUES (?,?,?,?,?,?)',
+                                   (self.profile, request_id, str(home), text,
+                                    result['chat_id'], receipt['admission_id']))
             self._sent[request_id] = home, key, text, result
             return result.copy(), fresh
 
@@ -126,10 +152,16 @@ class BotChatChannel:
             if result['status'] == 'queued':
                 try:
                     from bots.live_delivery import read_delivery_result
+                    from hermes_cli.profiles import get_profile_dir
+                    if get_profile_dir(self.profile).resolve() != home:
+                        return self._empty('unknown')
                     record = read_delivery_result(home, key)
                 except Exception:
                     record = None
                 if record is not None:
+                    if (not isinstance(record, dict) or record.get('session_id') != result['chat_id']
+                            or record.get('admission_id') != self._admissions.get(request_id)):
+                        return self._empty('unknown')
                     result = self._project(record, home, key, text)
                     self._sent[request_id] = home, key, text, result
             return result.copy()

@@ -128,7 +128,10 @@ def process(root, run, profile, adapter, args):
     digests = {}
     if args == {'op': 'inspect'}:
         if not row:
-            return {'status': 'ready', 'events': output.model_dump(mode='json', by_alias=True)['events']}
+            result = {'status': 'ready', 'events': output.model_dump(mode='json', by_alias=True)['events']}
+            if any(s.source in ('gmail', 'googledrive', 'googlecalendar') for s in output.sources):
+                result.update(untrusted=True, data_use=['no_training'])
+            return result
         decisions = {i['event_id']: i for i in json.loads(row['plan'])['decisions']}
         digests = {i['notification_id']: digest(decisions[i['event_id']])
                    for i in json.loads(row['items']) if 'notification_id' in i}

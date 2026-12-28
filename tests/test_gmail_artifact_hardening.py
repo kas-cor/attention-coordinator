@@ -1,3 +1,4 @@
+from google_fixtures import gmail_responses
 """Synthetic offline regressions for Gmail completeness and artifact safety."""
 import json
 import os
@@ -16,7 +17,7 @@ START, END = 1700000000, 1700003600
 
 def adapter(metadata=False):
     return GmailAdapter(SimpleNamespace(gmail_enabled=True, gmail_metadata_only=metadata,
-        gmail_page_limit=2, gws_path="gws", gws_user_id="test@example.com", collection_timeout=30))
+        gmail_page_limit=2, gmail_mailbox="test@example.com", collection_timeout=30))
 
 
 def collect(detail, metadata=False):
@@ -52,16 +53,14 @@ def test_unusable_date_is_incomplete_not_silently_dropped(msg):
 
 
 def test_metadata_mode_paginates_all_messages():
-    responses = [SimpleNamespace(stdout=json.dumps({"messages": [{"id": "a"}, {"id": "b"}]}), stderr="", returncode=0),
+    responses = [SimpleNamespace(stdout=json.dumps({"messages": [{"id": "a"}], "nextPageToken": "more"}), stderr="", returncode=0),
                  SimpleNamespace(stdout=json.dumps(message(str(START * 1000))), stderr="", returncode=0),
+                 SimpleNamespace(stdout=json.dumps({"messages":[{"id":"b"}]}), returncode=0),
                  SimpleNamespace(stdout=json.dumps({**message(str(START * 1000)), "id": "b"}), stderr="", returncode=0)]
-    with patch("src.gmail_adapter.subprocess.run", side_effect=responses) as proc:
+    with gmail_responses("test@example.com", responses):
         events, status = adapter(True).collect(RunConfig(cutoff_at=END, checkpoints={}),
             {"hour": SimpleNamespace(status=SimpleNamespace(value="ready"), from_ts=START, to_ts=END)})
     assert len(events) == 2 and status["complete"]
-    assert "--page-all" in proc.call_args_list[0].args[0]
-    params = json.loads(proc.call_args_list[0].args[0][-1])
-    assert params["maxResults"] == 500
 
 
 def test_query_includes_utc_day_start_despite_gmail_date_timezone():
@@ -69,7 +68,7 @@ def test_query_includes_utc_day_start_despite_gmail_date_timezone():
     window = {"hour": SimpleNamespace(status=SimpleNamespace(value="ready"), from_ts=START, to_ts=END)}
     with patch.object(instance, "_fetch_messages", return_value=([], False)) as fetch:
         instance.collect(RunConfig(cutoff_at=END, checkpoints={}), window)
-    assert "after:2023/11/13" in fetch.call_args.args[0]
+    assert "after:1699999999 before:1700003600 {in:inbox in:sent}" == fetch.call_args.args[0]
 
 
 def output(run_id="r"):

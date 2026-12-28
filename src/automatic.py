@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+from src.google_sources import enabled, collect_google
 from src.artifacts import ArtifactManager
 from src.checkpoints import CheckpointStore
 from src.intervals import WINDOW_ORDER, WindowStatus, compute_windows
@@ -40,7 +41,8 @@ def _messages(name, start, cutoff):
             yield row['timestamp'], event
 
 
-def _prepare(config, profile, names, job, cutoff):
+def _prepare(config, profile, names, job, cutoff, google):
+    allowed = enabled(google) | {"hermes_sessions"}
     store = CheckpointStore(config)
     with store._conn() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -53,8 +55,11 @@ def _prepare(config, profile, names, job, cutoff):
             output = load_collected_artifact(store, rid, artifact_manager=ArtifactManager(
                 config, read_only=True))
             if (output.coordinator_profile_id != profile
-                    or any(s.source != 'hermes_sessions' for s in output.sources)
-                    or any(e.profile_id not in names or e.source != 'hermes_sessions'
+                    or any(s.source not in allowed for s in output.sources)
+                    or any(e.source not in allowed or
+                           (e.source == 'hermes_sessions' and e.profile_id not in names) or
+                           (e.source == 'gmail' and e.mailbox != google.get('gmail')) or
+                           (e.source in ('googlecalendar', 'googledrive') and e.profile_id != profile)
                            for e in output.events)):
                 return None
             return rid
@@ -75,7 +80,7 @@ def _prepare(config, profile, names, job, cutoff):
     rid = 'auto-' + hashlib.sha256(trigger.encode()).hexdigest()
     windows = {name: spec.to_dict() for name, spec in specs.items()}
     # create_run atomically rechecks the snapshot AND globally claims collecting.
-    # A failed/interrupted read must keep that claim until explicit recovery.
+    # Interrupted reads hold the claim; known Google failures cancel before publication.
     try:
         rid = store.create_run(rid, trigger, cutoff, windows, checkpoints=checkpoints)
     except RuntimeError:
@@ -88,12 +93,27 @@ def _prepare(config, profile, names, job, cutoff):
             for spec in ready:
                 if ts >= spec.from_ts:
                     spec.event_ids.append(event.id)
+    sources = [dict(source='hermes_sessions', status='ok', complete=True, event_count=len(events))]
+    try:
+        for app, batch in collect_google(profile, google, specs, start, cutoff):
+            sources.append(dict(source=app, status='ok', complete=True, event_count=len(batch)))
+            for event in batch:
+                events.append(event)
+                ts = datetime.fromisoformat(event.occurred_at).timestamp()
+                for spec in ready:
+                    if spec.from_ts <= ts < cutoff:
+                        spec.event_ids.append(event.id)
+    except Exception:
+        # No published artifact or effect yet. Retry on the next scheduled fire.
+        with store._conn() as db:
+            db.execute("""UPDATE runs SET status='cancelled', error='Google connector incomplete'
+                          WHERE run_id=? AND status='collecting' AND result_path IS NULL""", (rid,))
+        return None
     instant = datetime.fromtimestamp(cutoff, UTC).isoformat()
     output = CollectorOutput(
         schema_version='1.0', run_id=rid, trigger_id=trigger, coordinator_profile_id=profile,
         started_at=datetime.now(UTC).isoformat(), cutoff_at=instant, status='ok', errors=[],
-        windows=windows, events=events, sources=[dict(source='hermes_sessions', status='ok',
-                                                    complete=True, event_count=len(events))],
+        windows=windows, events=events, sources=sources,
     )
     manager = ArtifactManager(config)
     _, path = manager.maybe_store_artifact(output)
@@ -130,6 +150,6 @@ def prepare_run(root: Path, profile: str, cfg: dict, fire) -> str | None:
                 or (config.state_db.exists() and config.state_db.stat().st_nlink != 1)):
             return None
         root.mkdir(mode=0o700, exist_ok=True)
-        return _prepare(config, profile, names, job, int(scheduled.timestamp()))
+        return _prepare(config, profile, names, job, int(scheduled.timestamp()), cfg.get('google', {}))
     except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError, ImportError):
         return None

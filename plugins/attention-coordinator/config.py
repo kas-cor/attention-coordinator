@@ -111,11 +111,10 @@ class CollectorConfig(BaseSettings):
         return value
 
     # Gmail
-    gmail_enabled: bool = True
-    gmail_metadata_only: bool = False
+    gmail_enabled: bool = False
+    gmail_metadata_only: bool = True
     gmail_page_limit: int = Field(default=10, ge=1, le=100)
-    gws_path: str = "/usr/local/bin/gws"
-    gws_user_id: str = "me"
+    gmail_mailbox: str = ""
 
     # Sessions
     sessions_enabled: bool = True

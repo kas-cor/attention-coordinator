@@ -29,6 +29,10 @@ def event_identity(event) -> tuple[str, str, str, int]:
                 or event.thread_id not in (None, event.references.thread_id)):
             raise ValueError('invalid gmail identity')
         return event.source, mailbox, message, event.version
+    if event.source in ('googlecalendar', 'googledrive'):
+        if not event.profile_id or event.id != f'{event.source}:{event.profile_id}:{message}':
+            raise ValueError('invalid Google identity')
+        return event.source, event.profile_id, message, event.version
     profile, session = event.profile_id, event.session_id
     if (not profile or not profile.strip() or not session or not session.strip()
             or event.message_id != message or event.id != f'hermes:{profile}:{session}:{message}'):

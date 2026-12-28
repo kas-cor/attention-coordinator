@@ -1,3 +1,4 @@
+from google_fixtures import gmail_responses
 """Offline fail-closed regressions; all source responses are synthetic."""
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -16,13 +17,13 @@ def ready():
 
 def gmail():
     return GmailAdapter(SimpleNamespace(gmail_enabled=True, gmail_metadata_only=False, gmail_page_limit=1,
-        gws_path="gws", gws_user_id="me", collection_timeout=30))
+        gmail_mailbox="test@example.com", collection_timeout=30))
 
 
 @pytest.mark.parametrize("body", ["", "null", "[]", "{}", '{"error":"oops"}', '{"messages":42}'])
 def test_invalid_gmail_response_is_not_complete(body):
     response = SimpleNamespace(stdout=body, stderr="", returncode=0)
-    with patch("src.gmail_adapter.subprocess.run", return_value=response):
+    with gmail_responses("test@example.com", [response]):
         _, status = gmail().collect(RunConfig(cutoff_at=1700003600, checkpoints={}), ready())
     assert not status["complete"]
 

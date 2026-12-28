@@ -1,3 +1,4 @@
+from google_fixtures import gmail_responses
 """Tests for source-qualified canonical event identity and version."""
 import json
 from types import SimpleNamespace
@@ -18,8 +19,7 @@ class TestGmailEventIdentity:
             gmail_enabled=True,
             gmail_metadata_only=False,
             gmail_page_limit=1,
-            gws_path="gws",
-            gws_user_id=user_id,
+            gmail_mailbox=user_id,
             collection_timeout=30,
         )
 
@@ -51,7 +51,7 @@ class TestGmailEventIdentity:
             SimpleNamespace(stdout=json.dumps({"messages": [{"id": "test-msg"}]}), stderr="", returncode=0),
             SimpleNamespace(stdout=json.dumps(self.gmail_detail()), stderr="", returncode=0),
         ]
-        with patch("src.gmail_adapter.subprocess.run", side_effect=responses):
+        with gmail_responses("owner@example.test", responses):
             events, _ = GmailAdapter(self.gmail_config("owner@example.test")).collect(
                 self.run_config(), self.ready_window()
             )
@@ -63,12 +63,12 @@ class TestGmailEventIdentity:
         assert event.mailbox == "owner@example.test", "Mailbox must be explicitly set to configured account"
 
     def test_gmail_fails_closed_when_user_id_is_me(self):
-        """Gmail adapter must fail-closed when gws_user_id is 'me' (not a real identity)."""
+        """Gmail adapter must fail-closed when gmail_mailbox is 'me' (not a real identity)."""
         responses = [
             SimpleNamespace(stdout=json.dumps({"messages": [{"id": "test-msg"}]}), stderr="", returncode=0),
             SimpleNamespace(stdout=json.dumps(self.gmail_detail()), stderr="", returncode=0),
         ]
-        with patch("src.gmail_adapter.subprocess.run", side_effect=responses):
+        with gmail_responses("owner@example.test", responses):
             events, status = GmailAdapter(self.gmail_config("me")).collect(self.run_config(), self.ready_window())
 
         assert events == []
@@ -77,7 +77,7 @@ class TestGmailEventIdentity:
         assert "mailbox identity" in status["error"]
 
     def test_gmail_fails_closed_when_user_id_empty(self):
-        """Gmail adapter must fail-closed when gws_user_id is empty."""
+        """Gmail adapter must fail-closed when gmail_mailbox is empty."""
         # Empty string triggers subprocess error before our validation
         events, status = GmailAdapter(self.gmail_config("")).collect(self.run_config(), self.ready_window())
 
@@ -93,7 +93,7 @@ class TestGmailEventIdentity:
             SimpleNamespace(stdout=json.dumps({"messages": [{"id": "test-msg"}]}), stderr="", returncode=0),
             SimpleNamespace(stdout=json.dumps(self.gmail_detail()), stderr="", returncode=0),
         ]
-        with patch("src.gmail_adapter.subprocess.run", side_effect=responses):
+        with gmail_responses("owner@example.test", responses):
             events, _ = GmailAdapter(self.gmail_config("owner@example.test")).collect(
                 self.run_config(), self.ready_window()
             )
@@ -108,7 +108,7 @@ class TestGmailEventIdentity:
             SimpleNamespace(stdout=json.dumps({"messages": [{"id": "test-msg"}]}), stderr="", returncode=0),
             SimpleNamespace(stdout=json.dumps(self.gmail_detail()), stderr="", returncode=0),
         ]
-        with patch("src.gmail_adapter.subprocess.run", side_effect=responses):
+        with gmail_responses("owner@example.test", responses):
             events, _ = GmailAdapter(self.gmail_config("owner@example.test")).collect(
                 self.run_config(), self.ready_window()
             )
@@ -297,8 +297,7 @@ class TestMissingSourceAsIncomplete:
             gmail_enabled=True,
             gmail_metadata_only=False,
             gmail_page_limit=1,
-            gws_path="gws",
-            gws_user_id="me",  # Invalid - will fail
+            gmail_mailbox="test@example.com",  # Invalid - will fail
             collection_timeout=30,
         )
         ready = {

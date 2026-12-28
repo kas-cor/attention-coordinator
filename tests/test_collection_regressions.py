@@ -1,3 +1,4 @@
+from google_fixtures import gmail_responses
 """Regression coverage for collection completeness and artifact status."""
 import json
 import sqlite3
@@ -58,7 +59,7 @@ def test_messages_from_sessions_started_before_window_are_collected(tmp_path):
 
 def gmail_config():
     return SimpleNamespace(gmail_enabled=True, gmail_metadata_only=False,
-                           gmail_page_limit=1, gws_path="gws", gws_user_id="test@example.com",
+                           gmail_page_limit=1, gmail_mailbox="test@example.com",
                            collection_timeout=30)
 
 
@@ -77,7 +78,7 @@ def test_gmail_page_limit_with_next_page_is_not_complete():
         completed({"messages": [{"id": "one"}], "nextPageToken": "more"}),
         completed(gmail_detail("one")),
     ]
-    with patch("src.gmail_adapter.subprocess.run", side_effect=responses):
+    with gmail_responses("test@example.com", responses):
         events, status = GmailAdapter(gmail_config()).collect(run_config(), ready_window())
 
     assert [event.id for event in events] == ["gmail:test@example.com:msg-one"]
@@ -91,7 +92,7 @@ def test_gmail_failed_detail_is_not_complete():
         completed(gmail_detail("one")),
         completed({}, returncode=1, stderr="detail unavailable"),
     ]
-    with patch("src.gmail_adapter.subprocess.run", side_effect=responses):
+    with gmail_responses("test@example.com", responses):
         events, status = GmailAdapter(gmail_config()).collect(run_config(), ready_window())
 
     assert [event.id for event in events] == ["gmail:test@example.com:msg-one"]
@@ -101,7 +102,7 @@ def test_gmail_failed_detail_is_not_complete():
 
 def test_gmail_complete_page_and_details_are_complete():
     responses = [completed({"messages": [{"id": "one"}]}), completed(gmail_detail("one"))]
-    with patch("src.gmail_adapter.subprocess.run", side_effect=responses):
+    with gmail_responses("test@example.com", responses):
         events, status = GmailAdapter(gmail_config()).collect(run_config(), ready_window())
 
     assert [event.id for event in events] == ["gmail:test@example.com:msg-one"]

@@ -37,7 +37,12 @@ def test_reject_mixed_modes(tmp_path, monkeypatch):
     assert not hasattr(register(tmp_path, monkeypatch, mode='typo'), 'tool')
 
 
-def test_packaged_hourly_cycle(tmp_path, monkeypatch):
+from test_google_connectors import portal, ALL
+import pytest
+
+
+@pytest.mark.parametrize('google', [False, True])
+def test_packaged_hourly_cycle(tmp_path, monkeypatch, portal, google):
     import importlib.util
     import sqlite3
     from pathlib import Path
@@ -54,7 +59,7 @@ def test_packaged_hourly_cycle(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, 'hermes_cli.profiles', SimpleNamespace(
         current_profile_name=lambda default: 'test', get_profile_dir=lambda name: tmp_path / name))
     ctx = Context()
-    ctx.get_config = lambda key, default=None: dict(CFG, profile='test') if key == 'native' else default
+    ctx.get_config = lambda key, default=None: dict(ALL if google else CFG, profile='test') if key == 'native' else default
     fire = SimpleNamespace(profile='test', job_id='hourly', source='builtin',
                            scheduled_instant='1970-01-01T00:01:00Z', execution_id='first')
     ctx.current_cron_execution = lambda: fire
@@ -67,9 +72,20 @@ def test_packaged_hourly_cycle(tmp_path, monkeypatch):
     assert call(op='inspect')['status'] == 'HOLD'
     fire.scheduled_instant = '1970-01-01T01:01:00Z'
     fire.execution_id = 'second'
-    assert len(call(op='inspect')['events']) == 2
+    result = call(op='inspect')
+    assert len(result['events']) == 2  # Google fixtures are after the first interval
+    if google:
+        assert result['untrusted'] and result['data_use'] == ['no_training']
+    else:
+        assert not portal[1]
     assert call(op='submit', decisions=[])['status'] == 'committed'
     assert call(op='inspect')['status'] == 'HOLD'
     with sqlite3.connect(root / 'state.db') as db:
         assert db.execute('SELECT status FROM runs').fetchall() == [('committed',)]
         assert db.execute("SELECT ts FROM checkpoints WHERE window='hour'").fetchone() == (3660,)
+    if google:
+        fire.scheduled_instant = '1970-01-01T02:01:00Z'
+        fire.execution_id = 'third'
+        batch = call(op='inspect')
+        assert {'gmail', 'googledrive', 'googlecalendar'} <= {e['source'] for e in batch['events']}
+        assert call(op='submit', decisions=[])['status'] == 'committed'

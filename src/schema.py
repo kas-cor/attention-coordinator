@@ -20,7 +20,7 @@ class EventMetadata(BaseModel):
 
 class Event(BaseModel):
     id: str = Field(..., description="Stable source-qualified ID, e.g. gmail:user@domain:msg-123 or hermes:profile:session:message")
-    source: Literal["gmail", "hermes_sessions"]
+    source: Literal["gmail", "hermes_sessions", "googlecalendar", "googledrive"]
     occurred_at: str = Field(..., description="ISO8601 UTC")
     version: int = Field(default=1, description="Event schema version")
     # Gmail-specific

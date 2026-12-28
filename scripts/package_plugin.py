@@ -4,7 +4,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'plugins/attention-coordinator'
-MODULES = ('automatic', 'intervals', 'sessions_adapter',
+MODULES = ('google_read', 'gmail_adapter', 'google_sources', 'automatic', 'intervals', 'sessions_adapter',
            'artifacts', 'checkpoints', 'config', 'coordinator', 'event_notifications',
            'executor', 'native_bot_chat', 'native_telegram', 'notify_correlation',
            'offline_consumer', 'recovery', 'schema')

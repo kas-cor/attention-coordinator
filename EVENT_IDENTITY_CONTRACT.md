@@ -29,8 +29,8 @@ This document describes the contracts and known limitations for the source-quali
 - `metadata.attachments`: List of filenames
 
 **Fail-closed behavior:**
-- If `gws_user_id` is `"me"` (default/unresolved) → collection fails with `status="failed"`, `complete=false`, error: "mailbox identity not configured"
-- If `gws_user_id` is empty → collection fails with same error
+- If `gmail_mailbox` is `"me"` (default/unresolved) → collection fails with `status="failed"`, `complete=false`, error: "mailbox identity not configured"
+- If `gmail_mailbox` is empty → collection fails with same error
 - No guessing of mailbox identity from message headers
 
 ### Sessions Events
@@ -121,9 +121,9 @@ After enqueueing:
 
 ### 1. No Live Gmail Identity Verification
 
-The `mailbox` field is taken from `gws_user_id` configuration. There is no runtime verification that the Gmail API actually returns messages for that mailbox. The `gws` CLI may return messages from a different account if OAuth tokens are misconfigured.
+The configured `gmail_mailbox` is verified with the Hermes hosted Gmail profile before listing messages.
 
-**Mitigation**: Operator must ensure `gws_user_id` matches the authorized account in `gws` config.
+Use a single active account per connector. Native settings use `native.google.gmail`.
 
 ### 2. Sessions Profile Identity from Database
 
@@ -158,7 +158,7 @@ The implementation assumes the local configuration and database are trusted. An 
 ### 8. Test Coverage Gaps
 
 - Synthetic tests only (no live Gmail)
-- No integration tests with real `gws` CLI
+- Offline tests use synthetic Hermes connector envelopes.
 - No tests for cross-profile session collision
 - No tests for version migration
 
@@ -168,7 +168,7 @@ The implementation assumes the local configuration and database are trusted. An 
 
 ```yaml
 # config.yaml or environment
-gws_user_id: "user@example.com"  # MUST be explicit email, NOT "me"
+gmail_mailbox: "user@example.com"  # MUST be explicit email, NOT "me"
 ```
 
 ### Sessions Adapter
@@ -189,7 +189,7 @@ Expected: All tests pass (17+ tests for core identity functionality).
 
 ## Migration Path
 
-1. Update `gws_user_id` in all profiles from `"me"` to explicit email address
+1. Update `gmail_mailbox` in all profiles from `"me"` to explicit email address
 2. Run collection once — will fail-closed if identity missing
 3. Verify events have new source-qualified IDs
 4. Update any downstream consumers expecting old ID format

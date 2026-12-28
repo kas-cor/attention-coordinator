@@ -1,8 +1,7 @@
-"""Gmail adapter using Google Workspace CLI (gws)."""
-import json
-import subprocess
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
+"""Gmail adapter using Hermes hosted connectors."""
+from time import monotonic
+from src.google_read import read, pages, timestamp
+from datetime import datetime, timezone
 from typing import Any
 
 from src.config import CollectorConfig, RunConfig
@@ -10,7 +9,7 @@ from src.schema import Event, EventMetadata, EventRef
 
 
 class GmailAdapter:
-    """Collects Gmail messages via gws CLI."""
+    """Collects Gmail messages via Hermes."""
 
     def __init__(self, config: CollectorConfig):
         self.config = config
@@ -38,36 +37,23 @@ class GmailAdapter:
         earliest_from = min(spec.from_ts for spec in ready_windows.values())
         latest_to = max(spec.to_ts for spec in ready_windows.values())
 
-        # Build gws query: after:timestamp before:timestamp
-        # Gmail interprets date-only searches in Pacific time; overfetch one day
-        # so a UTC window beginning before Pacific midnight is never missed.
-        after_day = datetime.fromtimestamp(earliest_from, tz=timezone.utc) - timedelta(days=1)
-        after_str = after_day.strftime("%Y/%m/%d")
-        before_day = datetime.fromtimestamp(latest_to, tz=timezone.utc) + timedelta(days=1)
-        before_str = before_day.strftime("%Y/%m/%d")
-        query = f"after:{after_str} before:{before_str}"
-
-        try:
-            messages, incomplete = self._fetch_messages(query)
-        except Exception as e:
-            return [], {
-                "source": "gmail",
-                "status": "failed",
-                "complete": False,
-                "event_count": 0,
-                "error": str(e),
-            }
-
         # Validate mailbox identity early - fail-closed before processing any messages
-        mailbox = self.config.gws_user_id
+        mailbox = self.config.gmail_mailbox
         if not mailbox or mailbox == "me":
             return [], {
                 "source": "gmail",
                 "status": "failed",
                 "complete": False,
                 "event_count": 0,
-                "error": "mailbox identity not configured: gws_user_id must be explicitly set to a verified email address, not 'me' or empty",
+                "error": "mailbox identity not configured: gmail_mailbox must be explicitly set to a verified email address, not 'me' or empty",
             }
+
+        query = f"after:{earliest_from - 1} before:{latest_to} {{in:inbox in:sent}}"
+        try:
+            messages, incomplete = self._fetch_messages(query)
+        except Exception:
+            return [], dict(source='gmail', status='failed', complete=False,
+                            event_count=0, error='Gmail connector read failed')
 
         events = []
         for msg in messages:
@@ -84,14 +70,6 @@ class GmailAdapter:
             if event:
                 events.append(event)
 
-        # Assign events to windows
-        window_event_ids = {w: [] for w in ready_windows}
-        for event in events:
-            occurred = int(datetime.fromisoformat(event.occurred_at.replace("Z", "+00:00")).timestamp())
-            for window, spec in ready_windows.items():
-                if spec.from_ts <= occurred < spec.to_ts:
-                    window_event_ids[window].append(event.id)
-
         source_status = {
             "source": "gmail",
             "status": "partial" if incomplete else "ok",
@@ -102,118 +80,49 @@ class GmailAdapter:
         return events, source_status
 
     def _fetch_messages(self, query: str) -> tuple[list[dict], bool]:
-        """Fetch bounded Gmail metadata/details using the gws JSON params API."""
-        metadata_only = self.config.gmail_metadata_only
-        params = {
-            "userId": self.config.gws_user_id,
-            "q": query,
-            "maxResults": 500,
-        }
-        cmd = [self.config.gws_path, "gmail", "users", "messages", "list"]
-        cmd.extend(["--page-all", "--page-limit", str(self.config.gmail_page_limit)])
-        cmd.extend(["--params", json.dumps(params)])
-
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=self.config.collection_timeout,
-        )
-
-        if result.returncode != 0:
-            raise RuntimeError(f"gws failed: {result.stderr}")
-
-        raw_output = result.stdout.strip()
-        pages = []
-        if raw_output:
-            try:
-                decoded = json.loads(raw_output)
-                pages = decoded if isinstance(decoded, list) else [decoded]
-            except json.JSONDecodeError:
-                # Some gws builds emit NDJSON; parse one object per non-empty line.
-                for line in raw_output.splitlines():
-                    if line.strip():
-                        pages.append(json.loads(line))
-
-        if not pages:
-            raise ValueError("empty Gmail list response")
-        for page in pages:
-            if not isinstance(page, dict) or "error" in page:
-                raise ValueError("invalid Gmail list response")
-            if "messages" in page:
-                if not isinstance(page["messages"], list):
-                    raise ValueError("invalid Gmail messages list")
-            elif not (isinstance(page.get("resultSizeEstimate"), int) and page["resultSizeEstimate"] == 0):
-                raise ValueError("unrecognized Gmail list response")
-        incomplete = bool(pages[-1].get("nextPageToken"))
-        messages = []
-        for page in pages:
-            if isinstance(page, dict) and isinstance(page.get("messages"), list):
-                messages.extend(page["messages"])
-            elif isinstance(page, dict) and page.get("id"):
-                # Tolerate gws builds that emit one message per NDJSON line.
-                messages.append(page)
-
-        detailed = []
-        for msg in messages:
-            if not isinstance(msg, dict):
-                incomplete = True
-                continue
-            msg_id = msg.get("id")
-            if not msg_id:
-                incomplete = True
-                continue
-            try:
-                detail = self._get_message_detail(msg_id)
-            except Exception:
-                incomplete = True
-                continue
-            if isinstance(detail, dict) and detail.get("id") == msg_id:
-                detailed.append(detail)
-            else:
-                incomplete = True
-        return detailed, incomplete
-
-    def _get_message_detail(self, msg_id: str) -> dict | None:
-        metadata_only = self.config.gmail_metadata_only
-        params = {
-            "userId": self.config.gws_user_id,
-            "id": msg_id,
-            "format": "metadata" if metadata_only else "full",
-        }
-        if metadata_only:
-            params["metadataHeaders"] = ["From", "To", "Subject", "Date"]
-
-        cmd = [
-            self.config.gws_path,
-            "gmail", "users", "messages", "get",
-            "--params", json.dumps(params),
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-        if result.returncode == 0:
-            return json.loads(result.stdout.strip())
-        return None
+        deadline = monotonic() + self.config.collection_timeout
+        mailbox = self.config.gmail_mailbox
+        if read('GMAIL_GET_PROFILE', {}, deadline)['emailAddress'].casefold() != mailbox.casefold():
+            raise ValueError('mailbox mismatch')
+        args = dict(query=query, ids_only=True, max_results=500, include_spam_trash=False)
+        messages, seen = [], set()
+        try:
+            for row in pages('GMAIL_FETCH_EMAILS', args, 'messages', self.config.gmail_page_limit, deadline):
+                mid = row.get('messageId') or row.get('id')
+                if not isinstance(mid, str) or not mid.strip() or mid in seen:
+                    raise ValueError('invalid message identity')
+                seen.add(mid)
+                data = read('GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID', dict(
+                    message_id=mid, format='metadata' if self.config.gmail_metadata_only else 'full'), deadline)
+                if (data.get('messageId') or data.get('id')) != mid:
+                    raise ValueError('mismatched Gmail detail')
+                msg = dict(data, id=mid, payload=data.get('payload') or {})
+                if 'internalDate' not in data and data.get('messageTimestamp'):
+                    msg['internalDate'] = str(int(timestamp(data['messageTimestamp']).timestamp() * 1000))
+                messages.append(msg)
+        except Exception:
+            return messages, True
+        return messages, False
 
     def _message_to_event(
         self, msg: dict, window_from: int, window_to: int
     ) -> Event | None:
-        """Convert gws message to Event."""
+        """Convert Gmail message to Event."""
         msg_id = msg.get("id")
         if not msg_id:
             return None
 
         # Mailbox identity already validated in collect()
-        mailbox = self.config.gws_user_id
+        mailbox = self.config.gmail_mailbox
 
         # Extract headers
         headers = {h["name"].lower(): h["value"] for h in msg.get("payload", {}).get("headers", [])}
-        subject = headers.get("subject", "(no subject)")
-        from_addr = headers.get("from", "unknown")
-        to_addr = headers.get("to", "")
+        subject = msg.get("subject") or headers.get("subject", "(no subject)")
+        from_addr = msg.get("sender") or headers.get("from", "unknown")
         date_str = headers.get("date")
         thread_id = msg.get("threadId")
 
-        # Gmail search uses internalDate, not the sender-controlled Date header.
+        # Prefer internalDate; hosted responses may only expose messageTimestamp.
         if "internalDate" in msg:
             internal_date = msg["internalDate"]
             if not isinstance(internal_date, str) or not internal_date.isascii() or not internal_date.isdigit():
@@ -233,7 +142,7 @@ class GmailAdapter:
             return None
 
         # Metadata-only smoke runs deliberately never inspect or extract bodies.
-        body = "" if self.config.gmail_metadata_only else self._extract_body(msg.get("payload", {}))
+        body = "" if self.config.gmail_metadata_only else (msg.get("messageText") or self._extract_body(msg.get("payload", {})))
 
         # Attachments
         attachments = []

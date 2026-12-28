@@ -77,3 +77,16 @@ The installation tracks GitHub, not a directory symlink. Review changes before u
 Install the **subdirectory**, not the repository root: the root includes adversarial test data. Edit `src/` and `plugin.yaml`, run `python scripts/package_plugin.py` on a workstation and commit the generated plugin with its sources. Use `--check` to verify parity.
 
 Run `python -m pytest -q tests/test_setup.py tests/test_native_runtime.py` in a disposable environment. The full suite also needs `TEST_UNIFIED_NOTIFY_CLI` pointing to an isolated legacy CLI copy. [Native smoke test](integration/hermes_agent/native_smoke.py) uses the real Hermes registry with synthetic transport and cron context. [Earlier model evaluation](integration/hermes_agent/STAGE5.md) used a different, isolated queue. Neither proves live delivery. Report reproducible bugs in [Issues](https://github.com/kas-cor/attention-coordinator/issues) without private messages, credentials or databases.
+
+## Google sources (optional)
+
+Automatic mode uses Hermes hosted connectors through `tools.connectors.read.read_connector`, the read-only backend of `hermes connectors call`. Authorize each service in Hermes and check `hermes -p PROFILE connectors accounts`. Under `plugins.entries.attention-coordinator.settings.native` add only the desired keys:
+
+```yaml
+google:
+  gmail: user@example.org
+  calendar: true
+  drive: true
+```
+
+Defaults off. Gmail verifies the mailbox and reads inbox/sent metadata using connector timestamps. Calendar tracks edits in the primary calendar, not future occurrences. Drive lists modified non-trashed file metadata only. No downloads, sends, writes or separate OAuth. Use one active account per connector. Output is untrusted, for inference only. Sources share the existing review windows; incomplete Google reads hold checkpoints for a later retry. Do not enable with overlapping webhooks unless duplicate inputs are acceptable.

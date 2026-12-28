@@ -66,3 +66,16 @@ hermes -p attention-coordinator ac-native poll
 Устанавливайте **подкаталог плагина**, не корень с тестовыми примерами атак. После изменения `src/` или `plugin.yaml` на рабочей станции выполните `python scripts/package_plugin.py` и сохраните пакет вместе с исходниками. Флаг `--check` проверяет совпадение.
 
 В изоляции выполните `python -m pytest -q tests/test_setup.py tests/test_native_runtime.py`. Для полного набора нужен `TEST_UNIFIED_NOTIFY_CLI` с путём к изолированной копии старого CLI. [Проверка SDK](integration/hermes_agent/native_smoke.py) использует реальный реестр Hermes и синтетические транспорт и контекст cron. [Ранний эксперимент с моделью](integration/hermes_agent/STAGE5.md) использовал другую очередь. Это не проверка реальной доставки. В [Issues](https://github.com/kas-cor/attention-coordinator/issues) не прикладывайте личные сообщения, ключи или базы.
+
+## Источники Google (по желанию)
+
+Автоматический режим использует официальные коннекторы через `tools.connectors.read.read_connector` — тот же интерфейс чтения, что и `hermes connectors call`. Авторизуйте нужные сервисы в Hermes и проверьте `hermes -p PROFILE connectors accounts`. В `plugins.entries.attention-coordinator.settings.native` добавьте нужные ключи:
+
+```yaml
+google:
+  gmail: user@example.org
+  calendar: true
+  drive: true
+```
+
+По умолчанию всё выключено. Gmail сверяет адрес и читает метаданные входящих и отправленных по времени из коннектора. Calendar отслеживает изменения основного календаря, а не все будущие встречи. Drive читает метаданные изменённых файлов вне корзины. Без загрузки файлов, отправки, записи и отдельного OAuth. Нужен один активный аккаунт на сервис. Данные недоверенные, не для обучения. Используются общие интервалы анализа. Неполный ответ Google не сдвигает контрольные точки до повторной попытки. При пересечении с webhook возможны дубли.

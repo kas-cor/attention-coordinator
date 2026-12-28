@@ -27,6 +27,15 @@ def unique(pairs):
 
 
 def classify(payload):
+    expected = {item['key'] for item in json.loads(payload)}
+    answer = _request(payload)
+    if not isinstance(answer, dict) or set(answer) != expected:
+        # One bounded retry, only for a structurally incomplete page, never a send.
+        return _request(payload)
+    return answer
+
+
+def _request(payload):
     from agent.auxiliary_client import call_llm
     from hermes_cli.config import load_config
     model = load_config()['model']
@@ -45,6 +54,9 @@ def pages(events, replay):
     for i, e in enumerate(events):
         if not replay and e.source == 'hermes_sessions' and (
                 e.actor in ('system', 'session_meta') or
+                (e.actor == 'user' and e.session_type == 'cron' and e.content.startswith((
+                    '[IMPORTANT: The user has invoked the ',
+                    '[IMPORTANT: You are running as a scheduled cron job.'))) or
                 (e.actor == 'assistant' and e.content.strip() == '[SILENT]')):
             continue
         item = dict(source=e.source, profile=e.profile_id, actor=e.actor,
@@ -65,7 +77,8 @@ def encode(obj):
 
 def review(root, output, sha, ask, *, replay=False, limit=5):
     batch = list(pages(output.events, replay))
-    scope = digest([output.coordinator_profile_id, output.run_id, sha, replay, PROMPT])
+    scope = digest([output.coordinator_profile_id, output.run_id, sha, replay,
+                    PROMPT if replay else PROMPT + ':cron-filter-v1'])
     reviewed = calls = 0
     count = len(output.events)
     started = time.monotonic()

@@ -86,3 +86,24 @@ def test_outbox_requires_durable_binding(tmp_path, monkeypatch, collected):
     bot.status = lambda _: dict(status='delivered',chat_id='session',message_id='bot:'+hashlib.sha256(('test|'+sent[0]).encode()).hexdigest())
     ctx.native_adapter.reconcile_pending()
     assert ctx.native_adapter.status(sent[0])['status']=='delivered'
+
+def test_filter_only_scheduler_prompt():
+    from types import SimpleNamespace as NS
+    from src.review import pages
+    base = dict(source='hermes_sessions',profile_id='lab',actor='user',title='request',
+                occurred_at='now',content='[IMPORTANT: You are running as a scheduled cron job. Do X]')
+    events = [NS(id=k,session_type=k,**base) for k in ('cron','webhook')]
+    assert len(list(pages(events,False))[0])==1
+    assert len(list(pages(events,True))[0])==2
+
+
+def test_retry_incomplete_without_repeating_valid_pages(monkeypatch):
+    import src.review as review
+    calls = []
+    def provider(payload):
+        calls.append(payload)
+        return {} if len(calls)==1 else {'a':None}
+    monkeypatch.setattr(review,'_request',provider,raising=False)
+    assert hasattr(review,'_request')
+    assert review.classify('[{"key":"a"}]')=={'a':None}
+    assert len(calls)==2

@@ -90,3 +90,5 @@ google:
 ```
 
 Defaults off. Gmail verifies the mailbox and reads inbox/sent metadata using connector timestamps. Calendar tracks edits in the primary calendar, not future occurrences. Drive lists modified non-trashed file metadata only. No downloads, sends, writes or separate OAuth. Use one active account per connector. Output is untrusted, for inference only. Sources share the existing review windows; incomplete Google reads hold checkpoints for a later retry. Do not enable with overlapping webhooks unless duplicate inputs are acceptable.
+
+`google.since` (Unix seconds) limits new Google reads without changing profile checkpoints.

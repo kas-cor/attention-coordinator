@@ -9,8 +9,10 @@ from src.schema import Event, EventRef
 
 
 def enabled(settings):
-    if not isinstance(settings, dict) or settings.keys() - {'gmail', 'calendar', 'drive'}:
+    if not isinstance(settings, dict) or settings.keys() - {'gmail', 'calendar', 'drive', 'since'}:
         raise ValueError('invalid Google settings')
+    if type(settings.get('since', 0)) is not int or settings.get('since', 0) < 0:
+        raise ValueError('expected activation time in epoch seconds')
     sources = set()
     mailbox = settings.get('gmail', '')
     if not isinstance(mailbox, str) or mailbox and (mailbox.count('@') != 1 or not all(mailbox.split('@'))):
@@ -27,10 +29,14 @@ def enabled(settings):
 
 def collect_google(profile, settings, specs, start, cutoff):
     sources = enabled(settings)
+    start = max(start, settings.get('since', 0))
+    if start >= cutoff:
+        return
     if 'gmail' in sources:
         adapter = GmailAdapter(SimpleNamespace(gmail_enabled=True, gmail_metadata_only=True,
             gmail_mailbox=settings['gmail'], collection_timeout=75, gmail_page_limit=10))
-        events, status = adapter.collect(None, specs)
+        events, status = adapter.collect(None, {'google': SimpleNamespace(from_ts=start, to_ts=cutoff,
+            status=SimpleNamespace(value='ready'))})
         if not status['complete']:
             raise ValueError('incomplete Gmail batch')
         yield 'gmail', events

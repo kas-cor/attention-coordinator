@@ -60,3 +60,19 @@ def test_no_checkpoint_on_error(sandbox, portal, broken):
     assert tick(root, NEXT, ALL) is None
     assert CheckpointStore(NS(state_db=root/'state.db')).get_checkpoint('hour') == 3660
     if broken == 'mailbox': assert len(calls) == 1
+
+def test_google_activation_floor(sandbox, portal):
+    root, _ = sandbox
+    source(root)
+    tick(root)
+    cfg = dict(ALL, google=dict(ALL['google'], since=3800))
+    rid = tick(root, NEXT, cfg)
+    assert rid
+    args = dict(portal[1])
+    assert 'after:3799 ' in args['GMAIL_FETCH_EMAILS']['query']
+    assert '01:03:20Z' in args['GOOGLEDRIVE_FIND_FILE']['q']
+    assert '01:03:20Z' in args['GOOGLECALENDAR_EVENTS_LIST']['updatedMin']
+    from src.artifacts import ArtifactManager
+    output = load_collected_artifact(CheckpointStore(NS(state_db=root/'state.db')), rid,
+        artifact_manager=ArtifactManager(NS(artifacts_dir=root/'artifacts', max_json_size=0), read_only=True))
+    assert {e.source for e in output.events} == {'hermes_sessions', 'googledrive'}

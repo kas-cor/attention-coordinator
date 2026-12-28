@@ -225,6 +225,10 @@ def coordinate(store, manager, run_id, notify, analysis=None, *, execute=None,
                 or [*identity(notify)[::2], getattr(notify, 'binding_session', os.environ.get('HERMES_SESSION_ID'))] != route):
             raise ValueError('notification binding changed')
         if delivery.get('status') == 'pending' and item['status'] == 'pending':
+            if (delivery.get('channel') == 'bot_chat' and item['kind'] == 'important_update'
+                    and getattr(notify, 'durable_notice', lambda _: False)(item['notification_id'])):
+                item.update(status='outboxed')
+                save()
             continue
         if delivery.get('channel') == 'bot_chat':
             # A settled notice is not a Telegram reply anchor or an authorization.
@@ -279,7 +283,7 @@ def coordinate(store, manager, run_id, notify, analysis=None, *, execute=None,
             status, result = _execute(execute, decision, key)
             item.update(status=status, result=result)
             save()
-    terminal = {'duplicate', 'delivered', 'answered', 'denied', 'completed', 'expired'}
+    terminal = {'outboxed', 'duplicate', 'delivered', 'answered', 'denied', 'completed', 'expired'}
     waiting = [i['status'] for i in items if i['status'] not in terminal]
     if not waiting:
         save(commit=True)

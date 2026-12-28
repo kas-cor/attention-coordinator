@@ -92,3 +92,7 @@ google:
 Defaults off. Gmail verifies the mailbox and reads inbox/sent metadata using connector timestamps. Calendar tracks edits in the primary calendar, not future occurrences. Drive lists modified non-trashed file metadata only. No downloads, sends, writes or separate OAuth. Use one active account per connector. Output is untrusted, for inference only. Sources share the existing review windows; incomplete Google reads hold checkpoints for a later retry. Do not enable with overlapping webhooks unless duplicate inputs are acceptable.
 
 `google.since` (Unix seconds) limits new Google reads without changing profile checkpoints.
+
+## 0.4.0
+
+Set `native.paged_review: true` for tool-free informational analysis using the profile model. Large batches always take this path. Each page requires one verdict per key. Incomplete responses resume without checkpoint advancement. More than 20 distinct notices require triage. Durable Bot Chat notices can settle after commit; `unknown` still blocks. `ac-native progress` shows counts. `ac-native recover RUN SHA256` rechecks one committed artifact without sending or moving checkpoints.

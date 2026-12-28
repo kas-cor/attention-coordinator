@@ -70,6 +70,23 @@ def _make_handler(adapter: Any = None, ctx=None):
     def _handler(args):
         if args.command == 'setup':
             return _setup(ctx)
+        if args.command in ('progress', 'recover'):
+            from hermes_constants import get_hermes_home
+            from hermes_cli.profiles import current_profile_name
+            from pathlib import Path
+            from src.review import classify, recover, progress
+            root = Path(get_hermes_home()).resolve() / 'attention-sandbox'
+            if root.is_symlink():
+                raise SystemExit('Unsafe sandbox')
+            if args.command == 'progress':
+                print(json.dumps(progress(root)))
+                return 0
+            profile = current_profile_name('default')
+            if not adapter or adapter.gate() != 'enabled' or ctx.get_config('native', {}).get('profile') != profile:
+                raise SystemExit('HOLD')
+            result = recover(root, profile, args.run_id, args.sha256, classify)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result['status'] == 'reviewed' else 1
         if args.command != 'poll':
             raise SystemExit('unknown command')
         if adapter is None:
@@ -96,6 +113,10 @@ def register_cli(ctx: Any, adapter: Any = None) -> None:
     def setup(parser: Any) -> None:
         sub = parser.add_subparsers(dest='command')
         sub.add_parser('setup', help='Prepare a sandbox and one paused hourly Routine')
+        sub.add_parser('progress', help='Show page counts and delivery status without message text')
+        recovery = sub.add_parser('recover', help='Re-analyze one verified committed artifact without sending')
+        recovery.add_argument('run_id')
+        recovery.add_argument('sha256')
         p = sub.add_parser('poll', help='Print gate state')
         p.add_argument('run_id', nargs='?', default=None, help='Run ID (ignored)')
 

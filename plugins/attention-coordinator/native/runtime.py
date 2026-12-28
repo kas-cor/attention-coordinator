@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from types import SimpleNamespace
 
+from ..review import review, classify
 from ..native import register, make_factory, build_adapter, NativeReplyVerifier
 from ..native_telegram import TelegramChannel
 from ..native_bot_chat import BotChatChannel
@@ -60,6 +61,7 @@ def register_profile(ctx):
     adapter, _ = build_adapter(factory, root / 'native.db', profile=profile,
                                queue=f'{root}:owner:{owner}:job:{job}', gate='enabled')
     adapter.binding_session = 'routine:' + job
+    adapter.paged_review = automatic and cfg.get('paged_review') is True
     register(ctx, adapter=adapter)
     lock = RLock()
     inspected = None
@@ -72,6 +74,10 @@ def register_profile(ctx):
                 or Path(get_hermes_home()).resolve() != home or ctx.get_config('native', {}) != cfg
                 or adapter.gate() != 'enabled' or factory.blocked):
             return json.dumps({'status': 'HOLD'})
+        if args == {'op':'inspect'}:
+            adapter.reconcile_pending()
+            if factory.blocked:
+                return json.dumps({'status':'HOLD'})
         if not automatic:
             return json.dumps(process(root, run, profile, adapter, args), ensure_ascii=False)
         with lock:
@@ -126,7 +132,20 @@ def process(root, run, profile, adapter, args):
         row = exists and db.execute('SELECT plan,items FROM coordinator_runs WHERE run_id=?', (run,)).fetchone()
     analysis = None
     digests = {}
-    if args == {'op': 'inspect'}:
+    stats = {}
+    # Do not let a legacy submit bypass review after an oversized inspect.
+    paged = not row and (getattr(adapter, 'paged_review', False) or
+                         len(output.model_dump_json().encode()) > 16000)
+    if paged:
+        if args != {'op': 'inspect'}:
+            return {'status':'HOLD'}
+        stats, decisions = review(root, output, record['result_sha256'], classify)
+        if decisions is None:
+            return stats
+        if len(decisions) > 20:
+            return dict(stats, status='needs_triage')
+        analysis = {'decisions': decisions}
+    elif args == {'op': 'inspect'}:
         if not row:
             result = {'status': 'ready', 'events': output.model_dump(mode='json', by_alias=True)['events']}
             if any(s.source in ('gmail', 'googledrive', 'googlecalendar') for s in output.sources):
@@ -151,4 +170,4 @@ def process(root, run, profile, adapter, args):
 
     result = coordinate(store, manager, run, adapter, analysis, execute=execute,
                         fixture_verifier=NativeReplyVerifier(adapter, digests))
-    return {'status': result['status']}
+    return dict(stats, status=result['status'])

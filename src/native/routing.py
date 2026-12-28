@@ -269,6 +269,24 @@ class NativeNotifyAdapter:
         envelope = 'pending' if status == 'delivered' else 'enqueued'
         return {'id': notification_id, 'status': envelope, 'inserted': True}
 
+    def durable_notice(self, nid):
+        import hashlib
+        key = hashlib.sha256(f'{self._profile}|{nid}'.encode()).hexdigest()
+        with self._connect() as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='bot_pending' AND type='table'").fetchone():
+                return False
+            return bool(db.execute("""SELECT 1 FROM native_delivery d JOIN bot_pending b
+                ON d.notification_id=b.request AND b.session=d.chat_id AND b.body=d.body
+                WHERE d.status='queued' AND d.channel='bot_chat' AND d.message_id=?
+                AND b.profile=? AND b.request=? AND length(b.admission)>0""",
+                ('bot:'+key,self._profile,nid)).fetchone())
+
+    def reconcile_pending(self):
+        with self._connect() as db:
+            ids = db.execute("SELECT notification_id FROM native_delivery WHERE channel='bot_chat' AND status='queued'").fetchall()
+        for row in ids:
+            self.status(row[0])
+
     def status(self, notification_id):
         row = None
         with self._connect() as conn:
